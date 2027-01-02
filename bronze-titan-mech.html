@@ -4,103 +4,133 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>Bronze Titan Mech</title>
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@600&display=swap" rel="stylesheet">
 <style>
-html,body{margin:0;height:100%;overflow:hidden;background:#171a20;font:600 14px system-ui,sans-serif}
+:root{--line:#6d5732;--bronze:#c29a55;--ivory:#e9d7b5;--core:#40e0ff;--ink:#171a20}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--ink);font:600 14px 'Chakra Petch',system-ui,sans-serif;color:var(--bronze)}
 canvas{display:block;touch-action:none}
-nav{position:fixed;left:0;right:0;bottom:calc(14px + env(safe-area-inset-bottom,0px));display:flex;justify-content:center;flex-wrap:wrap;gap:8px;padding:0 8px}
-button{background:#232832;color:#e9d7b5;border:1px solid #6d5732;border-radius:6px;padding:9px 10px;font:inherit;font-size:13px}
-button[aria-pressed=true]{background:#c29a55;color:#171a20}
+button{min-height:44px;background:#232832;color:var(--ivory);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font:inherit;font-size:13px;touch-action:manipulation}
+button[aria-pressed=true]{background:var(--bronze);color:var(--ink)}
+button:focus-visible{outline:2px solid var(--core);outline-offset:2px}
+button.busy{border-color:var(--core);color:var(--core);opacity:.65}
+header{position:fixed;top:calc(10px + env(safe-area-inset-top,0px));right:10px;display:flex;gap:8px}
+nav{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(10px + env(safe-area-inset-bottom,0px));width:calc(100% - 16px);max-width:520px;box-sizing:border-box;padding:8px;background:#20242dd9;border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(8px)}
+.tabs{display:flex;gap:4px;margin-bottom:8px}
+.tabs button{flex:1;background:none;border:0;border-bottom:2px solid transparent;border-radius:0}
+.tabs button[aria-pressed=true]{background:none;color:var(--bronze);border-bottom-color:var(--bronze)}
+.tabs button.live::after{content:'';display:inline-block;width:6px;height:6px;margin-left:6px;border-radius:50%;background:var(--core)}
+.set{display:none;gap:6px}
+.set.on{display:flex}
+.set button{flex:1 1 0;min-width:0;min-height:52px;padding:4px 2px}
+@media(min-width:1000px){nav{max-width:1180px;display:flex;gap:18px}.tabs{display:none}.set{display:flex;flex:1;flex-wrap:wrap;align-content:start}.set::before{content:attr(aria-label);flex:0 0 100%}}
 </style>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
 </head>
 <body>
-<nav><button id="slam">Ground slam</button><button id="whirl">Spin attack</button><button id="laser">Core laser</button><button id="shield" aria-pressed="false">Shield</button><button id="dance" aria-pressed="false">Dance</button><button id="sleep" aria-pressed="false">Power down</button><button id="jump">Jump</button><button id="fly" aria-pressed="false">Fly</button><button id="shoot" aria-pressed="false">Shoot</button><button id="grenade">Fire grenade</button><button id="rocket">Fire missile</button><button id="spin" aria-pressed="false">Spin gun</button><button id="walk" aria-pressed="false">March</button><button id="turn" aria-pressed="true">Auto rotate</button></nav>
+<header><button id="sound" aria-pressed="true">Sound on</button><button id="turn" aria-pressed="true">Auto rotate</button></header>
+<nav><div class="tabs"><button data-tab="c" aria-pressed="true">Combat</button><button data-tab="w" aria-pressed="false">Weapons</button><button data-tab="m" aria-pressed="false">Movement</button></div>
+<div class="set on" data-set="c" role="group" aria-label="Combat"><button id="slam">Ground slam</button><button id="whirl">Spin attack</button><button id="laser">Core laser</button><button id="shield" aria-pressed="false">Shield</button></div><div class="set" data-set="w" role="group" aria-label="Weapons"><button id="shoot" aria-pressed="false">Shoot</button><button id="grenade">Fire grenade</button><button id="rocket">Fire missile</button><button id="spin" aria-pressed="false">Spin gun</button></div><div class="set" data-set="m" role="group" aria-label="Movement"><button id="jump">Jump</button><button id="fly" aria-pressed="false">Fly</button><button id="walk" aria-pressed="false">March</button><button id="dance" aria-pressed="false">Dance</button><button id="sleep" aria-pressed="false">Power down</button></div></nav>
 <script type="module">
-let ac, out, noise;
+let ac, out, master, noise, layers, muted = false;
+const osc = (type, hz) => { const o = ac.createOscillator(); o.type = type; o.frequency.value = hz; return o; };
+const hiss = () => { const s = ac.createBufferSource(); s.buffer = noise; s.loop = true; return s; };
+// continuous sound whose volume follows the animation
+function layer(src, cut, max) {
+  const f = ac.createBiquadFilter(), g = ac.createGain();
+  f.frequency.value = cut; g.gain.value = 0;
+  src.connect(f).connect(g).connect(out); src.start();
+  return { src, g, max, last: 0 };
+}
 function init() {
   if (!ac) {
-    ac = new AudioContext();
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+    ac = new Ctx();
     out = ac.createDynamicsCompressor();
-    out.connect(ac.destination);
+    master = ac.createGain();
+    master.gain.value = muted ? 0 : 0.6;
+    out.connect(master).connect(ac.destination);
     noise = ac.createBuffer(1, ac.sampleRate * 2, ac.sampleRate);
     const d = noise.getChannelData(0);
     for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    layers = { spin: layer(osc('square', 60), 700, 0.06), jet: layer(hiss(), 600, 0.35), shield: layer(osc('triangle', 330), 900, 0.08) };
   }
-  ac.resume();
+  if (ac.state !== 'running') ac.resume();
 }
-function env(src, vol, t, dur) {
-  const g = ac.createGain();
+function env(src, node, vol, dur, delay) {
+  const g = ac.createGain(), t = ac.currentTime + delay;
   g.gain.setValueAtTime(0.001, t);
-  g.gain.exponentialRampToValueAtTime(vol, t + 0.02);
+  g.gain.exponentialRampToValueAtTime(vol, t + Math.min(0.02, dur / 3));
   g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-  src.connect(g).connect(out);
-  src.start(t);
-  src.stop(t + dur);
+  node.connect(g).connect(out);
+  src.start(t); src.stop(t + dur);
 }
-// pitch sweep from f1 to f2
 function tone(type, f1, f2, dur, vol = 0.2, delay = 0) {
-  const o = ac.createOscillator(), t = ac.currentTime + delay;
-  o.type = type;
+  const o = osc(type, f1), t = ac.currentTime + delay;
   o.frequency.setValueAtTime(f1, t);
   o.frequency.exponentialRampToValueAtTime(f2, t + dur);
-  env(o, vol, t, dur);
+  env(o, o, vol, dur, delay);
 }
-// filtered noise for blasts, steps, gunfire
 function burst(freq, dur, vol = 0.4, delay = 0) {
-  const s = ac.createBufferSource(), f = ac.createBiquadFilter();
-  s.buffer = noise;
-  f.frequency.value = freq;
-  s.connect(f);
-  env({ connect: g => f.connect(g), start: t => s.start(t), stop: t => s.stop(t) },
-      vol, ac.currentTime + delay, dur);
+  const s = hiss(), f = ac.createBiquadFilter();
+  f.frequency.value = freq; s.connect(f);
+  env(s, f, vol, dur, delay);
 }
-
-const once = {
-  jump:   [1.75, () => { tone('sawtooth', 80, 300, 0.4, 0.2, 0.3); burst(300, 0.4, 0.7, 1.3); }],
-  slam:   [2,    () => { tone('sawtooth', 60, 250, 0.9, 0.15, 0.3); burst(500, 1, 1, 1.25); tone('sine', 90, 25, 1, 0.8, 1.25); }],
-  whirl:  [1.4,  () => { tone('triangle', 150, 700, 0.7, 0.2); tone('triangle', 700, 150, 0.7, 0.2, 0.7); }],
-  laser:  [2,    () => { tone('sine', 200, 1800, 0.7, 0.2); tone('sawtooth', 220, 180, 1.3, 0.3, 0.7); burst(3000, 1.3, 0.2, 0.7); }],
-  rocket: [1.5,  () => { burst(1500, 1.4, 0.6); tone('sawtooth', 400, 60, 1.2, 0.2); }]
+const sounds = {
+  click: () => tone('square', 900, 600, 0.05, 0.04),
+  leap: () => tone('sawtooth', 80, 300, 0.4),
+  land: () => burst(300, 0.4, 0.7),
+  slam: () => tone('sawtooth', 60, 250, 0.9, 0.15, 0.3),
+  impact: () => { burst(500, 1, 1); tone('sine', 90, 25, 1, 0.8); },
+  whirl: () => { tone('triangle', 150, 700, 0.7); tone('triangle', 700, 150, 0.7, 0.2, 0.7); },
+  charge: () => tone('sine', 200, 1800, 0.7),
+  beam: () => { tone('sawtooth', 220, 180, 1.3, 0.3); burst(3000, 1.3, 0.2); },
+  rocket: () => { burst(1500, 1.4, 0.6); tone('sawtooth', 400, 60, 1.2); },
+  shot: () => burst(2500, 0.07, 0.35),
+  step: () => { burst(250, 0.25, 0.7); tone('sine', 80, 35, 0.25, 0.5); },
+  beat: () => { tone('sine', 150, 40, 0.2, 0.6); tone('square', 440, 660, 0.1, 0.08, 0.3); },
+  thump: () => { tone('sine', 170, 45, 0.25, 0.6); burst(700, 0.15, 0.5); },
+  boom: () => { tone('sine', 100, 25, 0.8, 0.7); burst(450, 0.7, 0.9); },
+  down: () => tone('sawtooth', 400, 40, 1.2),
+  up: () => tone('sawtooth', 60, 400, 1.2)
 };
-const loops = {
-  shoot:  [80,   () => burst(2500, 0.07, 0.35)],
-  spin:   [100,  () => tone('square', 240, 260, 0.12, 0.05)],
-  walk:   [785,  () => { burst(250, 0.25, 0.7); tone('sine', 80, 35, 0.25, 0.5); }],
-  dance:  [628,  () => { tone('sine', 150, 40, 0.2, 0.6); tone('square', 440, 660, 0.1, 0.08, 0.3); }],
-  fly:    [150,  () => burst(600, 0.3, 0.3)],
-  shield: [500,  () => { tone('sine', 330, 350, 0.6, 0.12); tone('sine', 495, 515, 0.6, 0.08); }]
+window.mechAudio = {
+  play(name) { if (ac && !muted && !document.hidden) sounds[name](); },
+  mix(levels) {
+    if (!ac) return;
+    for (const k in layers) {
+      const l = layers[k], v = Math.round(levels[k] * 50) / 50;
+      if (v === l.last) continue;
+      l.last = v;
+      l.g.gain.setTargetAtTime(v * l.max, ac.currentTime, 0.05);
+      if (k === 'spin') l.src.frequency.setTargetAtTime(60 + v * 180, ac.currentTime, 0.05);
+    }
+  }
 };
-const timers = {}, ready = {};
-addEventListener('mech-thump', () => { if (ac) { tone('sine', 170, 45, 0.25, 0.6); burst(700, 0.15, 0.5); } });
-addEventListener('mech-boom', () => { if (ac) { tone('sine', 100, 25, 0.8, 0.7); burst(450, 0.7, 0.9); } });
-
-document.querySelectorAll('nav button').forEach(btn => {
-  btn.addEventListener('click', () => {
-    init();
-    const id = btn.id;
-    tone('square', 900, 600, 0.05, 0.05); // click beep
-
-    if (once[id]) {
-      const [cool, play] = once[id];
-      const flying = document.getElementById('fly').getAttribute('aria-pressed') === 'true';
-      if (ac.currentTime < (ready[id] || 0) || (flying && (id === 'jump' || id === 'slam'))) return;
-      ready[id] = ac.currentTime + cool;
-      play();
-    }
-    if (loops[id]) {
-      clearInterval(timers[id]);
-      if (btn.getAttribute('aria-pressed') === 'true') {
-        const [ms, play] = loops[id];
-        play();
-        timers[id] = setInterval(() => { if (!document.hidden) play(); }, ms);
-      }
-    }
-    if (id === 'sleep') {
-      const off = btn.getAttribute('aria-pressed') === 'true';
-      tone('sawtooth', off ? 400 : 60, off ? 40 : 400, 1.2, 0.2);
-    }
+const tabs = document.querySelectorAll('[data-tab]');
+// capture phase: audio is unlocked before the button's own action runs
+addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  init();
+  if (b.id === 'sound') {
+    muted = !muted;
+    b.setAttribute('aria-pressed', !muted);
+    b.textContent = muted ? 'Sound off' : 'Sound on';
+    if (master) master.gain.value = muted ? 0 : 0.6;
+    return;
+  }
+  if (b.dataset.tab) tabs.forEach(x => {
+    x.setAttribute('aria-pressed', x === b);
+    document.querySelector(`[data-set="${x.dataset.tab}"]`).classList.toggle('on', x === b);
   });
-});
+  window.mechAudio.play('click');
+}, true);
+// after the action: dot on tabs that have something switched on
+addEventListener('click', () => tabs.forEach(x =>
+  x.classList.toggle('live', !!document.querySelector(`[data-set="${x.dataset.tab}"] [aria-pressed=true]`))));
+addEventListener('visibilitychange', () => { if (ac) document.hidden ? ac.suspend() : ac.resume(); });
 </script>
   
   <script type="module">
@@ -323,17 +353,18 @@ fx.addPass(new RenderPass(S,C));
 fx.addPass(new UnrealBloomPass(new THREE.Vector2(innerWidth,innerHeight),.45,.4,.95));
 fx.addPass(new OutputPass());
 
+const MA=window.mechAudio; let stepPh=1,beatPh=1,asleep=false;
 const on={spin:false,walk:false,turn:true,fly:false,shoot:false,shield:false,dance:false,sleep:false};
 for(const k in on){const el=document.getElementById(k);el.onclick=()=>{on[k]=!on[k];el.setAttribute('aria-pressed',on[k]);O.autoRotate=on.turn;};}
 let jumpT=-1,reload=0;
-document.getElementById('jump').onclick=()=>{if(jumpT<0&&!on.fly)jumpT=0;};
+document.getElementById('jump').onclick=()=>{if(jumpT<0&&slamT<0&&!on.fly)jumpT=0;};
 
 // Shield, shockwave and core laser
 let slamT=-1,whirlT=-1,laserT=-1,shockT=-1,dance=0,down=0,shield=0;
 const once=(id,fn)=>document.getElementById(id).onclick=fn;
-once('slam',()=>{if(slamT<0&&jumpT<0&&!on.fly)slamT=0;});
-once('whirl',()=>{if(whirlT<0)whirlT=0;});
-once('laser',()=>{if(laserT<0)laserT=0;});
+once('slam',()=>{if(slamT<0&&jumpT<0&&!on.fly){slamT=0;MA.play('slam');}});
+once('whirl',()=>{if(whirlT<0){whirlT=0;MA.play('whirl');}});
+once('laser',()=>{if(laserT<0){laserT=0;MA.play('charge');}});
 const dome=new THREE.Mesh(new THREE.IcosahedronGeometry(6,3),new THREE.MeshBasicMaterial({color:0x35c8ff,wireframe:true,transparent:true,opacity:0,blending:THREE.AdditiveBlending,depthWrite:false}));
 dome.position.y=4.5; mech.add(dome);
 const shock=new THREE.Mesh(new THREE.TorusGeometry(1,.06,8,80),new THREE.MeshBasicMaterial({color:0xffb040,transparent:true,blending:THREE.AdditiveBlending,depthWrite:false}));
@@ -375,12 +406,12 @@ function lob(){
   const v=V((Math.random()-.5)*.08,.28,1).normalize().applyQuaternion(mech.quaternion).multiplyScalar(17);
   S.add(m); shots.push({obj:m,vel:v,life:4,nade:true});
   gSpin+=PI/3;
-  dispatchEvent(new Event('mech-thump'));
+  MA.play('thump');
 }
 function explode(p){
   const m=new THREE.Mesh(new THREE.IcosahedronGeometry(1,2),flameMat(0xff7a18,.9));
   m.position.set(p.x,Math.max(p.y,.4),p.z); S.add(m); booms.push({m,t:0});
-  dispatchEvent(new Event('mech-boom'));
+  MA.play('boom');
 }
 function launch(obj,vel,life){S.add(obj);shots.push({obj,vel,life});}
 function tracer(from){
@@ -397,7 +428,7 @@ document.getElementById('rocket').onclick=()=>{
   const f=new THREE.Mesh(new THREE.ConeGeometry(.2,1.6,16,1,true),outer);
   f.rotation.x=PI; f.position.y=-1.8; m.add(f);
   launch(m,V(0,1,0).applyQuaternion(m.quaternion).multiplyScalar(16),2.5);
-  m1.visible=false; reload=1.5;
+  m1.visible=false; reload=1.5; MA.play('rocket');
 };
 
 addEventListener('resize',()=>{frame();R.setSize(innerWidth,innerHeight);fx.setSize(innerWidth,innerHeight);});
@@ -412,7 +443,9 @@ R.setAnimationLoop(()=>{
   // Jump: crouch, leap, land
   let bend=0,hop=0;
   if(jumpT>=0){
-    jumpT+=dt;
+    const j=jumpT; jumpT+=dt;
+    if(j<.3&&jumpT>=.3)MA.play('leap');
+    if(j<1.3&&jumpT>=1.3)MA.play('land');
     if(jumpT<.3)bend=Math.sin(jumpT/.3*PI/2)*.6;
     else if(jumpT<1.3){const k=jumpT-.3;hop=14*k*(1-k);bend=.6*Math.max(0,1-k*6);}
     else if(jumpT<1.75)bend=Math.sin((jumpT-1.3)/.45*PI)*.55;
@@ -426,7 +459,7 @@ R.setAnimationLoop(()=>{
     else if(slamT<1.25){const k=(slamT-.35)/.9;hop=5.5*(k<.65?Math.sin(k/.65*PI/2):1-((k-.65)/.35)**2);}
     else if(slamT<2)bend=.75*Math.cos((slamT-1.25)/.75*PI/2);
     else slamT=-1;
-    if(before<1.25&&slamT>=1.25)shockT=0;
+    if(before<1.25&&slamT>=1.25){shockT=0;MA.play('impact');}
   }
   shock.visible=shockT>=0;
   if(shockT>=0){shockT+=dt;shock.scale.setScalar(1+shockT*16);shock.material.opacity=Math.max(0,1-shockT);if(shockT>1)shockT=-1;}
@@ -459,6 +492,7 @@ R.setAnimationLoop(()=>{
   shield+=((on.shield?1:0)-shield)*dt*5;
   dome.visible=shield>.02; dome.material.opacity=shield*(.22+Math.sin(t*8)*.06); dome.rotation.y=t*.5;
   if(laserT>=0){
+    if(laserT<.7&&laserT+dt>=.7)MA.play('beam');
     laserT+=dt;
     orb.visible=laserT<2; beam.visible=laserT>.7&&laserT<2;
     orb.scale.setScalar(Math.min(laserT/.7,1)*(1+Math.random()*.2));
@@ -471,7 +505,7 @@ R.setAnimationLoop(()=>{
   can.position.z=.2-kick*.18;
   next-=dt;
   const firing=on.shoot&&aim>.85, pulse=firing&&next<=0;
-  if(pulse){next=.08;side^=1;tracer(side?canFlash:drumFlash);}
+  if(pulse){next=.08;side^=1;tracer(side?canFlash:drumFlash);MA.play('shot');}
   for(const f of[canFlash,drumFlash]){f.visible=firing&&Math.random()>.35;f.rotation.set(t*31,t*47,0);f.scale.setScalar(.6+Math.random());}
   light.intensity=pulse?40:light.intensity*.7;
   // Grenade arm: raises, then lobs
@@ -492,6 +526,13 @@ R.setAnimationLoop(()=>{
     const hit=q.nade&&q.obj.position.y<=.25;
     if(q.life<=0||hit){if(q.nade)explode(q.obj.position);S.remove(q.obj);shots.splice(i,1);}
   }
+  // sounds tied to what is on screen
+  const sp=Math.sign(Math.cos(t*4)); if(sp!==stepPh&&walk>.5)MA.play('step'); stepPh=sp;
+  const bp=Math.sign(Math.cos(t*5)); if(bp!==beatPh&&dance>.5)MA.play('beat'); beatPh=bp;
+  const zz=on.sleep&&!on.fly; if(zz!==asleep){MA.play(zz?'down':'up');asleep=zz;}
+  MA.mix({spin:Math.min(speed/18,1),jet:thrust?1:0,shield});
+  for(const [id,busy] of [['jump',jumpT>=0],['slam',slamT>=0],['whirl',whirlT>=0],['laser',laserT>=0],['rocket',reload>0]])
+    document.getElementById(id).classList.toggle('busy',busy);
   O.update(); fx.render();
 });
 </script>
